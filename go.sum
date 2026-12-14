@@ -273,8 +273,8 @@ github.com/pingcap/failpoint v0.0.0-20261209131121-b465a999a6bc h1:78tGOr7IftwdZ
 github.com/pingcap/failpoint v0.0.0-20261209131121-b465a999a6bc/go.mod h1:jimwlLpI/XtwQdlZML15HS+j4rirvwZM0GLY07wwgOo=
 github.com/pingcap/log v1.1.0 h1:ELiPxACz7vdo1qAvvaWJg1NrYFoY6gqAh/+Uo6aXdD8=
 github.com/pingcap/log v1.1.0/go.mod h1:DWQW5jICDR7UJh4HtxXSM20Churx4CQL0fwL/SoOSA4=
-github.com/pingcap/tidb/pkg/parser v0.0.0-20261212080901-6f14eb0909e4 h1:Jy5zZgh9TjBd5NohbPN8eYdshhPEJ8D4exouxIseekI=
-github.com/pingcap/tidb/pkg/parser v0.0.0-20261212080901-6f14eb0909e4/go.mod h1:XEb47aWhoyxiATE2QINEetOfdbwsauNVGBKReBloGAU=
+github.com/pingcap/tidb/pkg/parser v0.0.0-20261214020723-d2ee89f32e23 h1:jOWvRPo5rS2WdoAFBiNvjyXj2QWeEBnlZ/jw72ceiqU=
+github.com/pingcap/tidb/pkg/parser v0.0.0-20261214020723-d2ee89f32e23/go.mod h1:XEb47aWhoyxiATE2QINEetOfdbwsauNVGBKReBloGAU=
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c h1:+mdjkGKdHQG3305AYmdv1U2eRNDiU2ErMBj1gwrq8eQ=
 github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjLxUqIJNnCWiEdr3bn6IUYi15bNlnbCCU=
 github.com/pkg/errors v0.8.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
