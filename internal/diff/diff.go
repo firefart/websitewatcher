@@ -55,7 +55,12 @@ func (m Metadata) String() string {
 	if m.JQ != "" {
 		fmt.Fprintf(&text, "\nJQ Filter: %s", m.JQ)
 	}
-	fmt.Fprintf(&text, "\nRequest Duration: %s\nStatus: %d\nBodylen: %d\nLast Fetch: %s", m.RequestDuration, m.StatusCode, m.BodyLength, m.LastFetch.Format(time.RFC1123))
+	fmt.Fprintf(&text, "\nRequest Duration: %s", m.RequestDuration)
+	// there is no status code on dns watches
+	if m.StatusCode != 0 {
+		fmt.Fprintf(&text, "\nStatus: %d", m.StatusCode)
+	}
+	fmt.Fprintf(&text, "\nBodylen: %d\nLast Fetch: %s", m.BodyLength, m.LastFetch.Format(time.RFC1123))
 	return text.String()
 }
 

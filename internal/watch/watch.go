@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/firefart/websitewatcher/internal/config"
+	"github.com/firefart/websitewatcher/internal/dns"
 	"github.com/firefart/websitewatcher/internal/helper"
 	httpint "github.com/firefart/websitewatcher/internal/http"
 	"github.com/firefart/websitewatcher/internal/webhook"
@@ -28,6 +29,7 @@ var (
 
 type Watch struct {
 	httpClient *httpint.Client
+	dnsClient  *dns.Client // only set on dns watches
 	logger     *slog.Logger
 
 	Name                    string
@@ -54,6 +56,8 @@ type Watch struct {
 	HTML2Text               bool
 	ParseRSS                bool
 	InsecureSkipVerify      bool
+	DNSHost                 string
+	DNSRecordTypes          []string
 }
 
 type Replace struct {
@@ -133,7 +137,24 @@ func New(c config.WatchConfig, logger *slog.Logger, httpClient *httpint.Client) 
 	return w
 }
 
+// NewDNS creates a watch that checks dns records instead of a website
+func NewDNS(c config.WatchConfig, logger *slog.Logger, dnsClient *dns.Client) (Watch, error) {
+	if c.DNS == nil {
+		return Watch{}, errors.New("missing dns config")
+	}
+	w := New(c, logger, nil)
+	w.dnsClient = dnsClient
+	w.DNSHost = c.DNS.Host
+	w.DNSRecordTypes = c.DNS.RecordTypes
+	return w, nil
+}
+
 func (w Watch) shouldRetry(ret *ReturnObject, config config.Configuration) (bool, string) {
+	// failed dns lookups are returned as errors, there are no soft errors
+	if w.dnsClient != nil {
+		return false, ""
+	}
+
 	if ret.StatusCode != http.StatusOK {
 		// non 200 status code, retry
 		return true, fmt.Sprintf("statuscode is %d - %s", ret.StatusCode, http.StatusText(ret.StatusCode))
@@ -207,7 +228,7 @@ func (w Watch) checkWithRetries(ctx context.Context, config config.Configuration
 			}
 		}
 		w.logger.Info("checking watch", slog.String("name", w.Name), slog.Int("try", i))
-		ret, err = w.doHTTP(ctx)
+		ret, err = w.fetch(ctx)
 		if err != nil {
 			w.logger.Error("received error", slog.String("name", w.Name), slog.String("err", err.Error()))
 			if i != retries {
@@ -265,6 +286,26 @@ func (w Watch) checkWithRetries(ctx context.Context, config config.Configuration
 		Header:       ret.Header,
 		Duration:     ret.Duration,
 	}
+}
+
+func (w Watch) fetch(ctx context.Context) (*ReturnObject, error) {
+	if w.dnsClient != nil {
+		return w.doDNS(ctx)
+	}
+	return w.doHTTP(ctx)
+}
+
+// doDNS returns the records as the body. There is no status code on dns lookups so it's left empty.
+func (w Watch) doDNS(ctx context.Context) (*ReturnObject, error) {
+	start := time.Now()
+	records, err := w.dnsClient.Lookup(ctx, w.DNSHost, w.DNSRecordTypes)
+	if err != nil {
+		return nil, err
+	}
+	return &ReturnObject{
+		Duration: time.Since(start),
+		Body:     []byte(records),
+	}, nil
 }
 
 func (w Watch) doHTTP(ctx context.Context) (*ReturnObject, error) {

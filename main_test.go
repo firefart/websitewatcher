@@ -3,18 +3,22 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/firefart/websitewatcher/internal/config"
+	"github.com/firefart/websitewatcher/internal/database"
 	httpint "github.com/firefart/websitewatcher/internal/http"
 	"github.com/firefart/websitewatcher/internal/watch"
+	"github.com/miekg/dns"
 	"github.com/stretchr/testify/require"
 )
 
@@ -202,4 +206,102 @@ func TestProcessWatch_WebhookFailureDoesNotBlockDatabaseUpdate(t *testing.T) {
 	// both webhooks must be attempted, even though the first one in the list could fail
 	require.Equal(t, int32(1), atomic.LoadInt32(&okHits))
 	require.Equal(t, int32(1), atomic.LoadInt32(&failHits))
+}
+
+// TestProcessWatch_DNS runs a dns watch against a real database: the first run only stores the
+// baseline, unchanged records do nothing and changed records are reported and stored.
+func TestProcessWatch_DNS(t *testing.T) {
+	t.Parallel()
+
+	var ip atomic.Value
+	ip.Store("192.0.2.1")
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	started := make(chan struct{})
+	dnsServer := &dns.Server{
+		PacketConn:        pc,
+		NotifyStartedFunc: func() { close(started) },
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			m := new(dns.Msg)
+			m.SetReply(r)
+			m.Authoritative = true
+			current, _ := ip.Load().(string)
+			m.Answer = []dns.RR{&dns.A{
+				Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+				A:   net.ParseIP(current),
+			}}
+			_ = w.WriteMsg(m)
+		}),
+	}
+	go func() { _ = dnsServer.ActivateAndServe() }()
+	<-started
+	t.Cleanup(func() { _ = dnsServer.Shutdown() })
+
+	payloads := make(chan map[string]any, 10)
+	webhookServer := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		payloads <- payload
+	}))
+	defer webhookServer.Close()
+
+	smtpHost, smtpPort := startFakeSMTPServer(t)
+	logger := slog.New(slog.DiscardHandler)
+	wc := config.WatchConfig{
+		Type: config.WatchTypeDNS,
+		Name: "dns-watch",
+		URL:  "dns:example.com?type=A",
+		DNS: &config.DNSConfig{
+			Host:        "example.com",
+			RecordTypes: []string{"A"},
+			Server:      pc.LocalAddr().String(),
+		},
+		Webhooks: []config.WebhookConfig{{URL: webhookServer.URL, Method: http.MethodPost}},
+	}
+	configuration := config.Configuration{
+		Database: filepath.Join(t.TempDir(), "test.sqlite3"),
+		Timeout:  5 * time.Second,
+		Retry:    config.RetryConfig{Count: 1, Delay: time.Second},
+		Mail: config.MailConfig{
+			Server:  smtpHost,
+			Port:    smtpPort,
+			From:    config.MailConfigFrom{Name: "Test", Mail: "test@example.com"},
+			To:      []string{"to@example.com"},
+			Retries: 1,
+			Timeout: 5 * time.Second,
+		},
+	}
+	db, err := database.New(t.Context(), configuration, logger)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close(5*time.Second)) }()
+
+	app := &app{logger: logger, config: configuration, db: db, timezone: time.UTC}
+	w, err := app.newWatch(wc)
+	require.NoError(t, err)
+
+	for _, step := range []struct {
+		ip         string
+		wantReport bool
+	}{
+		{ip: "192.0.2.1", wantReport: false}, // baseline
+		{ip: "192.0.2.1", wantReport: false}, // unchanged
+		{ip: "192.0.2.2", wantReport: true},  // changed
+	} {
+		ip.Store(step.ip)
+		require.NoError(t, app.processWatch(t.Context(), w))
+
+		_, _, content, err := db.GetLastContent(t.Context(), wc.Name, wc.URL)
+		require.NoError(t, err)
+		require.Equal(t, "A "+step.ip, string(content))
+
+		if !step.wantReport {
+			require.Empty(t, payloads)
+			continue
+		}
+		require.Len(t, payloads, 1)
+		payload := <-payloads
+		require.Equal(t, wc.URL, payload["url"])
+		require.Contains(t, payload["diff"], map[string]any{"content": "-A 192.0.2.1", "mode": "deleted"})
+		require.Contains(t, payload["diff"], map[string]any{"content": "+A 192.0.2.2", "mode": "added"})
+	}
 }

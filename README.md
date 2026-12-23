@@ -41,6 +41,7 @@ Here is a list of my current usecases
 - Checking for router updates
 - Checking DDOS targets and filter them on the targets that interest you
 - Various RSS feeds
+- Monitoring DNS records
 - Monitor sites on the TOR network using a TOR HTTP proxy ([https://github.com/firefart/zwiebelproxy](https://github.com/firefart/zwiebelproxy))
 
 ### Example Screenshot of a diff E-Mail
@@ -290,6 +291,46 @@ Here is an example of fetching a Next.js page like the Github Enterprise Server 
 }
 ```
 
+### DNS records
+
+Set `type` to `dns` to monitor DNS records instead of a website. Changes are stored and reported the same way as on
+websites.
+
+```json
+{
+  "name": "example.com DNS",
+  "type": "dns",
+  "cron": "@hourly",
+  "dns": {
+    "host": "example.com",
+    "record_types": ["A", "AAAA", "MX", "TXT"],
+    "server": "1.1.1.1"
+  }
+}
+```
+
+The records are compared in the following form. They are sorted and the TTL is not included, so only real changes are
+reported. If there are no records or the domain does not exist this is also part of the output and therefore reported as
+a change. Failed lookups (timeouts, `SERVFAIL`, ...) are retried and reported as errors.
+
+```text
+A 192.0.2.1
+A 192.0.2.2
+AAAA (no records)
+MX 10 mail.example.com.
+TXT "v=spf1 -all"
+```
+
+Please note:
+
+- Only the requested record types are shown. If the host is a `CNAME`, `A` returns the addresses of the target. Add `CNAME` to also monitor the alias itself.
+- Hosts that return different addresses on each query (for example CDNs) will trigger a mail on every change.
+- The global `retry` settings are used. A single DNS query times out after `timeout`, but at most after 5 seconds.
+- The `proxy` is not used for DNS queries.
+- Changing `host` or `record_types` creates a new baseline without sending a mail, changing `server` does not.
+- Of the content options only `replaces`, `remove_empty_lines` and `trim_whitespace` can be used. HTTP specific options like `url` or `jq` are rejected.
+- `status_code` is `0` in webhooks.
+
 ## Config Options
 
 | Option                             | Description                                                                                                                                                                                                                                                            |
@@ -320,7 +361,11 @@ Here is an example of fetching a Next.js page like the Github Enterprise Server 
 | proxy.noproxy                      | NO_PROXY content. See the NoProxy comment [on this site](https://pkg.go.dev/golang.org/x/net/http/httpproxy) for the needed syntax                                                                                                                                     |
 | watches.name                       | friendly name of the watch                                                                                                                                                                                                                                             |
 | watches.cron                       | how often to run this check in cron format. See [https://crontab.guru/](https://crontab.guru/) or the [golang cron library docs](https://pkg.go.dev/github.com/go-co-op/gocron/v2#CronJob) for examples. Defaults to `@hourly` if not set.                             |
-| watches.url                        | the url to check                                                                                                                                                                                                                                                       |
+| watches.type                       | type of the watch: `http` or `dns`. Defaults to `http`                                                                                                                                                                                                                 |
+| watches.url                        | the url to check. Not used on dns watches                                                                                                                                                                                                                              |
+| watches.dns.host                   | the hostname to query. Required if type is `dns`                                                                                                                                                                                                                       |
+| watches.dns.record_types           | array of record types to query, for example A, AAAA, CAA, CNAME, MX, NS, PTR, SOA, SRV or TXT. Required if type is `dns`                                                                                                                                               |
+| watches.dns.server                 | nameserver to use in the form of `host` or `host:port`. Uses the nameservers from `/etc/resolv.conf` if empty, so it needs to be set on Windows                                                                                                                        |
 | watches.description                | an optional description of the watch                                                                                                                                                                                                                                   |
 | watches.method                     | http method to use. Defaults to GET                                                                                                                                                                                                                                    |
 | watches.body                       | optional body to send with the request. Don't forget to set a Content-Type header via watcher.header if needed                                                                                                                                                         |

@@ -305,3 +305,106 @@ func TestReplaceConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestDNSWatch(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		watch       string
+		wantType    string
+		wantURL     string
+		wantServer  string
+		errContains string
+	}{
+		"type defaults to http": {
+			watch:    `"url": "https://example.com"`,
+			wantType: WatchTypeHTTP,
+			wantURL:  "https://example.com",
+		},
+		"valid dns watch is normalized": {
+			watch:      `"type": "dns", "dns": {"host": "Example.com.", "record_types": ["txt", "A"], "server": "1.1.1.1"}`,
+			wantType:   WatchTypeDNS,
+			wantURL:    "dns:example.com?type=A,TXT",
+			wantServer: "1.1.1.1:53",
+		},
+		"generic options are allowed": {
+			watch:    `"type": "dns", "dns": {"host": "example.com", "record_types": ["A"]}, "replaces": [{"pattern": "a"}], "trim_whitespace": true`,
+			wantType: WatchTypeDNS,
+			wantURL:  "dns:example.com?type=A",
+		},
+		"unknown type": {
+			watch:       `"type": "ftp", "url": "https://example.com"`,
+			errContains: "Type",
+		},
+		"http still requires url": {
+			watch:       `"type": "http"`,
+			errContains: "URL",
+		},
+		"dns options on http": {
+			watch:       `"url": "https://example.com", "dns": {"host": "example.com", "record_types": ["A"]}`,
+			errContains: "only be used with type dns",
+		},
+		"missing dns options": {
+			watch:       `"type": "dns"`,
+			errContains: "requires the dns option",
+		},
+		"missing host": {
+			watch:       `"type": "dns", "dns": {"record_types": ["A"]}`,
+			errContains: "invalid dns host",
+		},
+		"missing record types": {
+			watch:       `"type": "dns", "dns": {"host": "example.com"}`,
+			errContains: "at least one dns record type",
+		},
+		"invalid record type": {
+			watch:       `"type": "dns", "dns": {"host": "example.com", "record_types": ["ANY"]}`,
+			errContains: "unsupported dns record type",
+		},
+		"url on dns": {
+			watch:       `"type": "dns", "url": "https://example.com", "dns": {"host": "example.com", "record_types": ["A"]}`,
+			errContains: "url cannot be used with type dns",
+		},
+		"jq on dns": {
+			watch:       `"type": "dns", "jq": ".", "dns": {"host": "example.com", "record_types": ["A"]}`,
+			errContains: "jq cannot be used with type dns",
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			configJSON := `{
+				"mail": {
+					"server": "smtp.example.com",
+					"port": 587,
+					"from": {"name": "Test", "mail": "test@example.com"},
+					"to": ["recipient@example.com"]
+				},
+				"watches": [{"name": "test", ` + tc.watch + `}]
+			}`
+			configFile := filepath.Join(t.TempDir(), "config.json")
+			require.NoError(t, os.WriteFile(configFile, []byte(configJSON), 0o600))
+
+			c, err := GetConfig(configFile)
+			if tc.errContains != "" {
+				require.ErrorContains(t, err, tc.errContains)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, c.Watches, 1)
+			require.Equal(t, tc.wantType, c.Watches[0].Type)
+			require.Equal(t, tc.wantURL, c.Watches[0].URL)
+			if tc.wantServer != "" {
+				require.Equal(t, tc.wantServer, c.Watches[0].DNS.Server)
+			}
+		})
+	}
+}
+
+func TestSampleConfig(t *testing.T) {
+	t.Parallel()
+
+	_, err := GetConfig(filepath.Join("..", "..", "config.sample.json"))
+	require.NoError(t, err)
+}

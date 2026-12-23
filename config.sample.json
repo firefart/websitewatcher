@@ -111,6 +111,21 @@
       },
       "method": "POST",
       "body": "{\"page\":1}"
+    },
+    {
+      "name": "DNS Example",
+      "type": "dns",
+      "cron": "@hourly",
+      "dns": {
+        "host": "example.com",
+        "record_types": [
+          "A",
+          "AAAA",
+          "MX",
+          "TXT"
+        ],
+        "server": "1.1.1.1"
+      }
     }
   ]
 }

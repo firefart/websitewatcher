@@ -17,6 +17,7 @@ import (
 	"github.com/firefart/websitewatcher/internal/config"
 	"github.com/firefart/websitewatcher/internal/database"
 	"github.com/firefart/websitewatcher/internal/diff"
+	"github.com/firefart/websitewatcher/internal/dns"
 	"github.com/firefart/websitewatcher/internal/http"
 	"github.com/firefart/websitewatcher/internal/mail"
 	"github.com/firefart/websitewatcher/internal/taskmanager"
@@ -178,11 +179,10 @@ func (app *app) run(ctx context.Context, dryRun, dumpDiffHTML bool, configFile s
 			continue
 		}
 
-		httpClient, err := http.NewHTTPClient(app.logger, configuration.Useragent, configuration.Timeout, configuration.Proxy, wc.InsecureSkipVerify)
+		w, err := app.newWatch(wc)
 		if err != nil {
-			return fmt.Errorf("could not create http client: %w", err)
+			return fmt.Errorf("could not create watch %q: %w", wc.Name, err)
 		}
-		w := watch.New(wc, app.logger, httpClient)
 
 		job := func() {
 			if err := app.processWatch(ctx, w); err != nil {
@@ -257,6 +257,22 @@ func (app *app) run(ctx context.Context, dryRun, dumpDiffHTML bool, configFile s
 	}
 
 	return nil
+}
+
+func (app *app) newWatch(wc config.WatchConfig) (watch.Watch, error) {
+	if wc.Type == config.WatchTypeDNS {
+		dnsClient, err := dns.NewClient(wc.DNS.Server, app.config.Timeout)
+		if err != nil {
+			return watch.Watch{}, fmt.Errorf("could not create dns client: %w", err)
+		}
+		return watch.NewDNS(wc, app.logger, dnsClient)
+	}
+
+	httpClient, err := http.NewHTTPClient(app.logger, app.config.Useragent, app.config.Timeout, app.config.Proxy, wc.InsecureSkipVerify)
+	if err != nil {
+		return watch.Watch{}, fmt.Errorf("could not create http client: %w", err)
+	}
+	return watch.New(wc, app.logger, httpClient), nil
 }
 
 func (app *app) processWatch(ctx context.Context, w watch.Watch) error {

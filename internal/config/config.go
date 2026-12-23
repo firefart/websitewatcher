@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/firefart/websitewatcher/internal/dns"
 	"github.com/firefart/websitewatcher/internal/helper"
 	"github.com/hashicorp/go-multierror"
 	"github.com/knadh/koanf/parsers/json"
@@ -20,6 +22,11 @@ import (
 )
 
 const DefaultUseragent = "websitewatcher / https://github.com/firefart/websitewatcher"
+
+const (
+	WatchTypeHTTP = "http"
+	WatchTypeDNS  = "dns"
+)
 
 type Configuration struct {
 	Mail                    MailConfig       `koanf:"mail"`
@@ -68,6 +75,8 @@ type RetryConfig struct {
 }
 
 type WatchConfig struct {
+	Type                    string            `koanf:"type" validate:"required,oneof=http dns"`
+	DNS                     *DNSConfig        `koanf:"dns"`
 	Cron                    string            `koanf:"cron" validate:"required,cron"`
 	Name                    string            `koanf:"name" validate:"required"`
 	Description             string            `koanf:"description"`
@@ -91,6 +100,13 @@ type WatchConfig struct {
 	ParseRSS                bool              `koanf:"parse_rss"`
 	Webhooks                []WebhookConfig   `koanf:"webhooks" validate:"dive"`
 	InsecureSkipVerify      bool              `koanf:"insecure_skip_verify"`
+}
+
+// DNSConfig contains the options for watches of type dns
+type DNSConfig struct {
+	Host        string   `koanf:"host" validate:"required"`
+	RecordTypes []string `koanf:"record_types" validate:"required"`
+	Server      string   `koanf:"server"`
 }
 
 type WebhookConfig struct {
@@ -141,6 +157,13 @@ func GetConfig(f string) (Configuration, error) {
 
 	// set some defaults for watches if not set in json
 	for i, watch := range config.Watches {
+		if watch.Type == "" {
+			config.Watches[i].Type = WatchTypeHTTP
+		}
+		// needs to run before the defaults are set to detect options that are not valid for the type
+		if err := prepareDNSWatch(&config.Watches[i]); err != nil {
+			return Configuration{}, fmt.Errorf("invalid config for watch %q: %w", watch.Name, err)
+		}
 		if watch.Method == "" {
 			config.Watches[i].Method = http.MethodGet
 		}
@@ -222,4 +245,59 @@ func GetConfig(f string) (Configuration, error) {
 	}
 
 	return config, nil
+}
+
+// prepareDNSWatch validates and normalizes the dns options. It also sets the URL of dns watches, as
+// watches are identified by name and url in the database.
+func prepareDNSWatch(wc *WatchConfig) error {
+	if wc.Type != WatchTypeDNS {
+		if wc.DNS != nil {
+			return errors.New("the dns option can only be used with type dns")
+		}
+		return nil
+	}
+
+	if wc.DNS == nil {
+		return errors.New("type dns requires the dns option")
+	}
+
+	for _, option := range []struct {
+		name string
+		set  bool
+	}{
+		{"url", wc.URL != ""},
+		{"method", wc.Method != ""},
+		{"body", wc.Body != ""},
+		{"header", len(wc.Header) > 0},
+		{"useragent", wc.Useragent != ""},
+		{"no_errormail_on_statuscode", len(wc.NoErrorMailOnStatusCode) > 0},
+		{"retry_on_match", len(wc.RetryOnMatch) > 0},
+		{"skip_soft_error_patterns", wc.SkipSofterrorPatterns},
+		{"pattern", wc.Pattern != ""},
+		{"extract_body", wc.ExtractBody},
+		{"jq", wc.JQ != ""},
+		{"html2text", wc.HTML2Text},
+		{"parse_rss", wc.ParseRSS},
+	} {
+		if option.set {
+			return fmt.Errorf("%s cannot be used with type dns", option.name)
+		}
+	}
+
+	var err error
+	if wc.DNS.Host, err = dns.NormalizeHost(wc.DNS.Host); err != nil {
+		return err
+	}
+	if wc.DNS.RecordTypes, err = dns.NormalizeRecordTypes(wc.DNS.RecordTypes); err != nil {
+		return err
+	}
+	if wc.DNS.Server != "" {
+		if wc.DNS.Server, err = dns.NormalizeServer(wc.DNS.Server); err != nil {
+			return err
+		}
+	}
+
+	// The server is not included on purpose, so switching the resolver keeps the stored records
+	wc.URL = fmt.Sprintf("dns:%s?type=%s", wc.DNS.Host, strings.Join(wc.DNS.RecordTypes, ","))
+	return nil
 }
